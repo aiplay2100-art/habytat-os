@@ -1,0 +1,117 @@
+# SAM template for Habytat OS Backend
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+
+Globals:
+  Function:
+    Runtime: python3.11
+    Timeout: 30
+
+Resources:
+  # Cognito User Pool
+  HabytatUserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: habytat-user-pool
+      LambdaConfig:
+        PostConfirmation:
+          Fn::GetAtt: OnUserConfirm.Arn
+      Schema:
+        - Name: email
+          AttributeDataType: String
+          Required: true
+      AutoVerifiedAttributes: [email]
+
+  HabytatUserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref HabytatUserPool
+      ClientName: habytat-web-app
+      AuthFlow: USER_PASSWORD_AUTH
+
+  # RDS PostgreSQL (note: create via Console for free tier)
+  # This template documents env vars needed by Lambda
+
+  # Lambda Functions
+  AuthFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Code: ./auth
+      Handler: login.lambda_handler
+      Environment:
+        Variables:
+          COGNITO_CLIENT_ID: !Ref HabytatUserPoolClient
+          COGNITO_USER_POOL_ID: !Ref HabytatUserPool
+      Policies: AmazonCognitoPowerUserPolicy
+
+  UsersFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Code: ./users
+      Handler: list.lambda_handler
+      Environment:
+        Variables:
+          DB_NAME: !Ref DBName
+          DB_ARN: !GetAtt DBInstance.Arn
+          DB_SECRET: !GetAtt DBInstance.Arn
+
+  KPIFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Code: ./kpis
+      Handler: list.lambda_handler
+
+  TasksFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Code: ./tasks
+      Handler: list.lambda_handler
+
+  KRIFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Code: ./kris
+      Handler: list.lambda_handler
+
+  AlertsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Code: ./alerts
+      Handler: list.lambda_handler
+
+  LeadsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Code: ./leads
+      Handler: list.lambda_handler
+
+  DashboardFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Code: ./dashboard
+      Handler: summary.lambda_handler
+
+  # API Gateway
+  HabytatAPI:
+    Type: AWS::Serverless::Api
+    Properties:
+      StageName: prod
+      Cors: "'*'"
+      Auth:
+        DefaultAuthorizer: CognitoAuthorizer
+        AuthProviders:
+          - Cognito
+      DefinitionBody:
+        swagger: "2.0"
+        paths:
+          /auth/{proxy+}:
+            x-amazon-apigateway-any-method:
+              security:
+                - cognito: []
+          /users:
+            get:
+              security:
+                - cognito: []
+              x-amazon-apigateway-integration:
+                Uri: !Sub "arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:UsersFunction"
+                IntegrationHttpMethod: POST
